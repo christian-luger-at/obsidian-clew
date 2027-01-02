@@ -63,7 +63,7 @@ export interface ClewAppearanceSettings {
 	showGhostNodes: boolean;
 	/** Plain-note node size at degree 0 (vaultGraph.ts's sizeNodesByDegree). */
 	nodeBaseSize: number;
-	/** Cover-image node size at degree 0 - kept separately tunable since NodeImageProgram needs a minimum footprint to stay recognizable. */
+	/** Cover-image node size at degree 0 - kept separately tunable since an image needs a minimum footprint to stay recognizable. */
 	nodeImageBaseSize: number;
 	/** Multiplier on log(1 + degree) - how much bigger a hub node gets than a leaf. */
 	nodeDegreeGrowth: number;
@@ -167,7 +167,7 @@ export interface ClewAppearanceSettings {
 	 * arbitrary single direction.
 	 */
 	showEdgeDirection: boolean;
-	/** Scales sigma's own default arrowhead length/wideness (both, together - see renderer.ts's createEdgePrograms()) - 1 = sigma's own default size. Only visible while showEdgeDirection is on. */
+	/** Scales sigma's own default arrowhead length/wideness (both, together - see renderer.ts's arrowExtremityName()) - 1 = sigma's own default size. Only visible while showEdgeDirection is on. */
 	edgeArrowSize: number;
 	/**
 	 * Whether the density-field glow behind Isolated clusters/Structural

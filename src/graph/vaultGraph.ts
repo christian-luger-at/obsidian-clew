@@ -351,7 +351,7 @@ export function resetToDeterministicPositions(graph: Graph, pinnedPositions: Rec
 export interface SizeByDegreeOptions {
 	/** Plain-note size at degree 0. */
 	baseSize: number;
-	/** Cover-image node size at degree 0 - kept separately tunable since NodeImageProgram needs a minimum footprint to stay recognizable. */
+	/** Cover-image node size at degree 0 - kept separately tunable since an image needs a minimum footprint to stay recognizable. */
 	imageBaseSize: number;
 	/** Multiplier on log(1 + degree) - how much bigger a hub node gets than a leaf. */
 	degreeGrowth: number;
