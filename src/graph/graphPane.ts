@@ -1,8 +1,14 @@
 import { App, ColorComponent, DropdownComponent, ExtraButtonComponent, getAllTags, Menu, Setting, setIcon, setTooltip, TextComponent, TFile, ToggleComponent } from 'obsidian';
 import Graph from 'graphology';
-import type { Attributes } from 'graphology-types';
-import type Sigma from 'sigma';
-import { createRenderer, createNodeHoverDrawer, createEdgePrograms } from './renderer';
+import {
+	arrowExtremityName,
+	createRenderer,
+	EDGE_ARROW_SIZE_MAX,
+	EDGE_ARROW_SIZE_MIN,
+	EDGE_ARROW_SIZE_STEP,
+	type GraphReducer,
+	type GraphRenderer,
+} from './renderer';
 import { runLayout, LayoutRun } from './layoutRunner';
 import { buildVaultGraph, resetToDeterministicPositions, sizeNodesByDegree } from './vaultGraph';
 import { runHierarchicalLayout, HIERARCHICAL_LAYOUT_NODE_LIMIT } from './hierarchicalLayout';
@@ -383,8 +389,8 @@ interface AppearanceSliderSpec {
 	 * physics on every slider, including ones that don't need it. 'edgeColor'
 	 * is EDGE_INTENSITY_SLIDER's own category (re-reads theme.defaultEdgeColor,
 	 * same as the edge-color picker next to it - see applyEdgeColorSetting()).
-	 * 'edgeArrow' is EDGE_ARROW_SIZE_SLIDER's own (re-registers the sized
-	 * arrow programs - see applyEdgeArrowSize()).
+	 * 'edgeArrow' is EDGE_ARROW_SIZE_SLIDER's own (points every edge at the
+	 * arrowhead of the new size - see applyEdgeStyle()).
 	 */
 	apply: 'size' | 'label' | 'layout' | 'edgeColor' | 'edgeArrow';
 }
@@ -456,9 +462,9 @@ const EDGE_ARROW_SIZE_SLIDER: AppearanceSliderSpec = {
 	key: 'edgeArrowSize',
 	name: 'Arrow size',
 	desc: 'Size of the direction arrowhead.',
-	min: 0.5,
-	max: 5,
-	step: 0.5,
+	min: EDGE_ARROW_SIZE_MIN,
+	max: EDGE_ARROW_SIZE_MAX,
+	step: EDGE_ARROW_SIZE_STEP,
 	apply: 'edgeArrow',
 };
 
@@ -788,7 +794,7 @@ export class GraphPane {
 	private diagnosticsBrokenLinkVisibleCount = DIAGNOSTICS_PAGE_SIZE;
 	private diagnosticsClusterVisibleCount = DIAGNOSTICS_PAGE_SIZE;
 	private diagnosticsDeviationVisibleCount = DIAGNOSTICS_PAGE_SIZE;
-	private renderer: Sigma | null = null;
+	private renderer: GraphRenderer | null = null;
 	/** Density-field overlay for the Isolated-clusters/Structural-deviation highlight and Semantic clustering's Color & size groups - see heatmapLayer.ts's own docstring. Tied to this.renderer's lifecycle: (re)created alongside it in setFiles(), never reused across a renderer rebuild since it holds that renderer's camera/afterRender listeners. Its regions are driven by updateHeatmapRegions() below, not set directly. */
 	private heatmapLayer: HeatmapLayer | null = null;
 	/** The Diagnostics panel's currently Show-in-graph'd Isolated cluster/Structural deviation, as a heatmap region (highlightNodeSet()) - null when nothing is highlighted. Composed with clusterGroupHeatmapRegions by updateHeatmapRegions() into whatever this.heatmapLayer actually draws. */
@@ -1277,7 +1283,6 @@ export class GraphPane {
 				? Math.max(appearance.labelSizeThreshold, EMBED_LABEL_SIZE_THRESHOLD_FLOOR)
 				: appearance.labelSizeThreshold,
 			labelDensity: appearance.labelDensity,
-			edgeArrowSize: appearance.edgeArrowSize,
 		});
 		this.heatmapLayer = createHeatmapLayer(this.graphContainerEl, this.renderer);
 		// paintVisualEncoding() above already computed clusterGroupHeatmapRegions
@@ -1362,45 +1367,33 @@ export class GraphPane {
 		// only affects theme.ts's own blend-toward-background computation,
 		// not resolvedEdgeColor()'s own edgeColorOverride ?? branch.
 		this.theme = readThemeColors(this.containerEl, this.plugin.settings.appearance.edgeIntensity);
-		this.renderer?.setSetting('defaultEdgeColor', this.resolvedEdgeColor());
+		this.renderer?.setColors({ edge: this.resolvedEdgeColor() });
 		this.renderer?.refresh();
 	}
 
 	/**
-	 * Sets every edge's `type` attribute directly (same pattern as
+	 * Sets every edge's `head`/`tail` attributes directly (same pattern as
 	 * paintVisualEncoding() setting node `color` - not a reducer, since
 	 * this needs to actually stick as the base attribute every other edge
 	 * reducer (hover, the filter, path highlight, cluster focus) spreads
 	 * `...attr` from and otherwise leaves alone), rather than installing a
 	 * permanent edgeReducer of its own. Every edge is always a straight
-	 * line (backlog "Rang 7"-adjacent cleanup: the curved/S-curved path
-	 * styles and their own Appearance dropdown were removed entirely, not
-	 * just defaulted off - see renderer.ts's createEdgePrograms() for what
-	 * that took with it) - only whether it needs an arrowhead varies,
-	 * based on showEdgeDirection: `undefined` (plain) falls back to sigma's
-	 * own `defaultEdgeType` ('line'); `arrow`/`doubleArrow` otherwise, a
-	 * single-headed arrow for a one-way link, double for a mutual one (see
-	 * vaultGraph.ts's `mutual` edge attribute).
+	 * line - only whether it ends in arrowheads varies, based on
+	 * showEdgeDirection: none while it's off, otherwise one for a one-way
+	 * link and one on each end for a mutual one (see vaultGraph.ts's
+	 * `mutual` edge attribute), at the "Arrow size" slider's size.
 	 */
 	private applyEdgeStyle(): void {
 		if (!this.graph) return;
-		const { showEdgeDirection } = this.plugin.settings.appearance;
+		const { showEdgeDirection, edgeArrowSize } = this.plugin.settings.appearance;
+		const arrow = arrowExtremityName(edgeArrowSize);
 		this.graph.forEachEdge((edge, attr) => {
-			const type = showEdgeDirection ? (attr.mutual ? 'doubleArrow' : 'arrow') : undefined;
-			this.graph!.setEdgeAttribute(edge, 'type', type);
+			this.graph!.mergeEdgeAttributes(edge, {
+				head: showEdgeDirection ? arrow : 'none',
+				tail: showEdgeDirection && attr.mutual ? arrow : 'none',
+			});
 		});
 		this.renderer?.refresh();
-	}
-
-	/** Rebuilds every edge program at the new arrow size and re-registers them - see createEdgePrograms()'s docstring for why sigma's own edgeProgramClasses diffing makes this a live update, not a renderer recreation. */
-	private applyEdgeArrowSize(): void {
-		if (!this.renderer) return;
-		const current = this.renderer.getSetting('edgeProgramClasses');
-		this.renderer.setSetting('edgeProgramClasses', {
-			...current,
-			...createEdgePrograms(this.plugin.settings.appearance.edgeArrowSize),
-		});
-		this.renderer.refresh();
 	}
 
 	/** Re-runs whichever layout is currently active with the latest physics/spacing settings - a no-op for radial if no focus note has been chosen yet this session (nothing to re-center on). */
@@ -1680,16 +1673,17 @@ export class GraphPane {
 		if (!this.renderer || !this.graph) return;
 		const graph = this.graph;
 
-		this.renderer.setSetting('nodeReducer', (node, attr) => {
+		const nodeReducer: GraphReducer = (node, attr) => {
 			if (nodes.has(node)) return { ...attr, color: this.theme.primaryPathColor, labelColor: this.theme.primaryPathColor, zIndex: 2, forceLabel: true };
 			return { ...attr, color: this.theme.dimNodeColor, labelColor: this.theme.dimNodeColor };
-		});
+		};
 
-		this.renderer.setSetting('edgeReducer', (edge, attr) => {
+		const edgeReducer: GraphReducer = (edge, attr) => {
 			const [source, target] = graph.extremities(edge);
 			if (nodes.has(source) && nodes.has(target)) return { ...attr, color: this.theme.primaryPathColor, size: 3, zIndex: 2 };
 			return { ...attr, color: this.theme.dimEdgeColor };
-		});
+		};
+		this.renderer.setReducers(nodeReducer, edgeReducer);
 
 		// Falls back to a fixed blue if the theme's primaryPathColor somehow
 		// isn't canvas-parseable (see parseRgbString()'s own docstring for
@@ -1708,8 +1702,7 @@ export class GraphPane {
 		this.highlightedDeviationIndex = null;
 		this.clusterHighlightRegion = null;
 		this.updateHeatmapRegions();
-		this.renderer?.setSetting('nodeReducer', null);
-		this.renderer?.setSetting('edgeReducer', null);
+		this.renderer?.setReducers(null, null);
 	}
 
 	/**
@@ -2211,7 +2204,7 @@ export class GraphPane {
 					this.applyNodeSizeSettings();
 					this.applyLabelSettings();
 					this.applyEdgeStyle();
-					this.applyEdgeArrowSize();
+					this.applyEdgeStyle();
 					this.updateHeatmapRegions();
 					this.reapplyActiveLayout();
 					this.renderAppearancePanel();
@@ -2250,7 +2243,7 @@ export class GraphPane {
 		if (category === 'size') this.applyNodeSizeSettings();
 		else if (category === 'label') this.applyLabelSettings();
 		else if (category === 'edgeColor') this.applyEdgeColorSetting();
-		else if (category === 'edgeArrow') this.applyEdgeArrowSize();
+		else if (category === 'edgeArrow') this.applyEdgeStyle();
 		else this.reapplyActiveLayout();
 	}
 
@@ -2495,18 +2488,19 @@ export class GraphPane {
 		this.timelineVisibleEdges = visibleEdges;
 		this.startTimelineFadeTicker();
 
-		this.renderer?.setSetting('nodeReducer', (node, attr) => {
+		const nodeReducer: GraphReducer = (node, attr) => {
 			if (!visibleNodes.has(node)) return { ...attr, hidden: true };
 			const fade = this.timelineFadeProgress(node);
 			if (fade >= 1) return attr;
 			return { ...attr, size: ((attr.size as number | undefined) ?? 1) * fade };
-		});
-		this.renderer?.setSetting('edgeReducer', (edge, attr) => {
+		};
+		const edgeReducer: GraphReducer = (edge, attr) => {
 			if (!visibleEdges.has(edge)) return { ...attr, hidden: true };
 			const fade = this.timelineFadeProgress(edge);
 			if (fade >= 1) return attr;
 			return { ...attr, size: ((attr.size as number | undefined) ?? 1) * fade };
-		});
+		};
+		this.renderer?.setReducers(nodeReducer, edgeReducer);
 		this.renderLegend();
 	}
 
@@ -2936,7 +2930,7 @@ export class GraphPane {
 		const pathNodes = new Set(path);
 		const pathEdges = new Set(edgeKeysAlongPath(this.graph, path));
 
-		this.renderer.setSetting('nodeReducer', (node, attr) => {
+		const nodeReducer: GraphReducer = (node, attr) => {
 			// Overriding `color` without also overriding `borderColor`/
 			// `gapColor` left them at whatever paintVisualEncoding() set
 			// before this reducer ran - visibly mismatched against the new
@@ -2963,12 +2957,13 @@ export class GraphPane {
 				labelColor: this.theme.dimNodeColor,
 				...this.ringOverrideFor(node, this.theme.dimNodeColor),
 			};
-		});
+		};
 
-		this.renderer.setSetting('edgeReducer', (edge, attr) => {
+		const edgeReducer: GraphReducer = (edge, attr) => {
 			if (pathEdges.has(edge)) return { ...attr, color: this.theme.primaryPathColor, size: 3, zIndex: 2 };
 			return { ...attr, color: this.theme.dimEdgeColor };
-		});
+		};
+		this.renderer.setReducers(nodeReducer, edgeReducer);
 	}
 
 	/**
@@ -2995,8 +2990,7 @@ export class GraphPane {
 
 	/** Just the nodeReducer/edgeReducer reset, without touching pathRoutes/lastPath* - see clearHighlight()'s docstring for why those two are kept separate. */
 	private clearPathReducers(): void {
-		this.renderer?.setSetting('nodeReducer', null);
-		this.renderer?.setSetting('edgeReducer', null);
+		this.renderer?.setReducers(null, null);
 	}
 
 	/**
@@ -3165,7 +3159,7 @@ export class GraphPane {
 		updateFadeTracker(this.visibilityFadeTracker, graph.edges(), edgeVisible, now);
 		this.startVisibilityFadeTicker();
 
-		this.renderer?.setSetting('nodeReducer', (node, attr) => {
+		const nodeReducer: GraphReducer = (node, attr) => {
 			const fade = this.visibilityFadeFactor(node, egoSet.has(node));
 			if (fade <= 0) return { ...attr, hidden: true };
 			if (highlightCenter && node === file.path) {
@@ -3178,12 +3172,13 @@ export class GraphPane {
 				};
 			}
 			return fade >= 1 ? attr : { ...attr, size: (attr.size as number) * fade };
-		});
-		this.renderer?.setSetting('edgeReducer', (edge, attr) => {
+		};
+		const edgeReducer: GraphReducer = (edge, attr) => {
 			const fade = this.visibilityFadeFactor(edge, edgeVisible(edge));
 			if (fade <= 0) return { ...attr, hidden: true };
 			return fade >= 1 ? attr : { ...attr, size: ((attr.size as number | undefined) ?? 0.5) * fade };
-		});
+		};
+		this.renderer?.setReducers(nodeReducer, edgeReducer);
 
 		this.renderFocusPanel();
 		this.updateFocusButtonState();
@@ -3195,8 +3190,7 @@ export class GraphPane {
 	/** Fully resets Focus's state and reducers - the header's "x", and every other genuine close/supersede site (setFiles(), applyTimeline(), applyFilter(), closeOtherPanels(), refreshTheme()), same shape as Find-path's clearHighlight(). */
 	private clearFocus(): void {
 		this.resetFocusState();
-		this.renderer?.setSetting('nodeReducer', null);
-		this.renderer?.setSetting('edgeReducer', null);
+		this.renderer?.setReducers(null, null);
 	}
 
 	/** focusFile/focusHops back to "nothing focused, nothing remembered" - the non-reducer half of clearFocus(), also used directly by sites that are about to repaint the canvas some other way right after anyway (applyFilter()'s "a filter just took over" branch), same reasoning as resetPathState(). */
@@ -3367,8 +3361,8 @@ export class GraphPane {
 						: this.resolvedNodeColor();
 			const resolvedColor = groupByNode.get(node)?.color ?? defaultColor;
 			graph.setNodeAttribute(node, 'color', resolvedColor);
-			// The ring (and the gap just inside it) renderer.ts's "bordered"
-			// node program draws - for a note excluded from Find-path
+			// The ring (and the gap just inside it) renderer.ts's
+			// createNodeLayers() draws - for a note excluded from Find-path
 			// (GitHub backlog item 6 follow-ups: "Kennzeichnen die
 			// ausgeschlossenen Knoten. Geht ein Ring um den Kreis?", then
 			// "Ist es möglich zwischen dem roten Ring und dem Knoten einen
@@ -3829,15 +3823,11 @@ export class GraphPane {
 	refreshTheme(): void {
 		if (!this.graph) return;
 		this.theme = readThemeColors(this.containerEl, this.plugin.settings.appearance.edgeIntensity);
-		this.renderer?.setSetting('defaultEdgeColor', this.resolvedEdgeColor());
-		// `attribute: 'labelColor'` here too (not just createRenderer()'s
-		// initial setting) - a bare `{ color }` would silently drop the
-		// per-node labelColor override the dim reducers rely on (see
-		// renderer.ts's labelColor docstring), reverting every dimmed
-		// node's label back to full brightness the next time the theme
-		// changes while a highlight happens to be active.
-		this.renderer?.setSetting('labelColor', { attribute: 'labelColor', color: this.theme.labelColor });
-		this.renderer?.setSetting('defaultDrawNodeHover', createNodeHoverDrawer(this.theme.backgroundColor));
+		this.renderer?.setColors({
+			edge: this.resolvedEdgeColor(),
+			label: this.theme.labelColor,
+			hoverBackground: this.theme.backgroundColor,
+		});
 
 		this.panelEl.empty();
 		this.panelEl.hide();
@@ -4190,12 +4180,12 @@ export class GraphPane {
 	private async resetCameraAndRefresh(instant = false, fitTo?: Set<string>): Promise<void> {
 		const bbox = this.fittedBBox(fitTo);
 		if (bbox) this.renderer?.setCustomBBox(bbox);
-		await this.renderer?.getCamera().animatedReset(instant ? { duration: 0 } : undefined);
+		await this.renderer?.getCamera().reset(instant ? { duration: 0 } : undefined);
 		this.renderer?.refresh();
 	}
 
 	/**
-	 * The bounding box "Reset view"'s camera.animatedReset() fits to -
+	 * The bounding box "Reset view"'s camera.reset() fits to -
 	 * sigma's own default (fitting to the graph's raw node extent, a fixed
 	 * 30px stagePadding) zooms in on a sparse graph so tightly it fills
 	 * almost the entire pane: a settled few-node graph naturally spans only
@@ -4281,7 +4271,7 @@ export class GraphPane {
 			this.dragMoved = false;
 			if (this.layoutMode !== 'force') return;
 			this.draggedNode = payload.node;
-			renderer.getCamera().disable();
+			renderer.getCamera().enabled = false;
 		});
 
 		// renderer.on('moveBody', ...) rather than
@@ -4312,7 +4302,7 @@ export class GraphPane {
 			if (!this.draggedNode) return;
 			if (this.dragMoved) this.finishDrag(this.draggedNode);
 			this.draggedNode = null;
-			renderer.getCamera().enable();
+			renderer.getCamera().enabled = true;
 		};
 		renderer.getMouseCaptor().on('mouseup', endDrag);
 		// Also on mouseleave, so releasing the button outside the canvas
@@ -4424,7 +4414,7 @@ export class GraphPane {
 	 * Composes with whatever mode is currently active (default coloring,
 	 * cluster freshness, the filter, a shown path result) rather than
 	 * replacing it: saves the current nodeReducer/edgeReducer via
-	 * renderer.getSetting() before overlaying the hover highlight, and
+	 * GraphRenderer's getters before overlaying the hover highlight, and
 	 * restores exactly those saved reducers on mouse-leave - so hovering
 	 * while, say, the filter is active leaves non-hovered nodes/edges
 	 * respecting the filter's `hidden` untouched (see the node/edge
@@ -4445,8 +4435,8 @@ export class GraphPane {
 		let hoveredNode: string | null = null;
 		let neighbors = new Set<string>();
 		let incidentEdges = new Set<string>();
-		let previousNodeReducer = renderer.getSetting('nodeReducer');
-		let previousEdgeReducer = renderer.getSetting('edgeReducer');
+		let previousNodeReducer = renderer.getNodeReducer();
+		let previousEdgeReducer = renderer.getEdgeReducer();
 
 		// How dimmed everything but the hovered node/its neighbors currently
 		// is: 0 = not dimmed at all, 1 = fully at the dim floor. Animated
@@ -4493,7 +4483,7 @@ export class GraphPane {
 			animationFrame = window.requestAnimationFrame(step);
 		};
 
-		const nodeReducer = (n: string, attr: Attributes) => {
+		const nodeReducer: GraphReducer = (n, attr) => {
 			const base = previousNodeReducer ? previousNodeReducer(n, attr) : attr;
 			// Same reasoning as the incident-edge color below: a chosen node
 			// color override shouldn't get silently replaced by the theme's
@@ -4512,13 +4502,11 @@ export class GraphPane {
 			// own borderColor/gapColor are already correct here (untouched
 			// by this reducer), whatever the layer below it decided.
 			if (neighbors.has(n)) return base;
-			// A cover-image node (type: 'image', see vaultGraph.ts) ignores
-			// `color` entirely once its texture has loaded - @sigma/node-image's
-			// NodeImageProgram only falls back to the color attribute when it
-			// has no image reference to draw, so `color` alone is a silent
-			// no-op on it. Clearing `image` alongside `color` is what actually
-			// forces the fallback - there's no way to partially fade a loaded
-			// image texture (no per-node opacity support), so it drops to its
+			// A cover-image node (type: 'image', see vaultGraph.ts) never shows
+			// its `color` once its texture has loaded - renderer.ts's
+			// createNodeLayers() paints the image over it - so `color` alone is
+			// a silent no-op on it. Clearing `image` alongside `color` is what
+			// uncovers it. The thumbnail itself isn't faded, so it drops to its
 			// blended flat color as soon as any dimming starts, rather than
 			// fading the thumbnail itself.
 			// blendToward's factor is "how much of the original color remains"
@@ -4536,17 +4524,13 @@ export class GraphPane {
 			// lasted. Reported as "hovering shows nodes/edges the filter
 			// should be hiding".
 			const color = blendToward(base.color as string, this.theme.dimNodeColor, 1 - dimProgress);
-			// `image` isn't part of sigma's own NodeDisplayData type (only
-			// Clew's own `attr`/Attributes-typed data carries it) - `base`'s
-			// type is a union of both, so this needs the same cast `color`
-			// above didn't (color exists on both sides of that union).
-			const image = dimProgress > 0 ? undefined : ((base as Attributes).image as string | undefined);
+			const image = dimProgress > 0 ? undefined : (base.image as string | undefined);
 			// The label fades in step with the dot (same computed color,
 			// same dimProgress) instead of staying full-brightness while
 			// everything around it dims - user feedback.
 			return { ...base, color, image, labelColor: color, ...this.ringOverrideFor(n, color) };
 		};
-		const edgeReducer = (e: string, attr: Attributes) => {
+		const edgeReducer: GraphReducer = (e, attr) => {
 			const base = previousEdgeReducer ? previousEdgeReducer(e, attr) : attr;
 			if (incidentEdges.has(e)) {
 				// If the user picked a custom edge color, honor it for the
@@ -4568,9 +4552,9 @@ export class GraphPane {
 			// nicht") that the edge dim wasn't registering at all. Thinning
 			// the edge alongside the color blend gives a second, unmistakable
 			// signal that doesn't depend on the two colors being distinguishable.
-			// vaultGraph.ts never sets an edge `size` (sigma defaults it to
-			// 0.5 itself, but only *after* the reducer runs - see sigma's own
-			// applyEdgeDefaults) - base.size is undefined here for every real
+			// vaultGraph.ts never sets an edge `size` (it defaults to 0.5, see
+			// renderer.ts's DEFAULT_EDGE_SIZE, but a reducer only sees the
+			// edge's own attributes) - base.size is undefined here for every real
 			// edge, so this must fall back to that same 0.5 itself, or the
 			// multiplication below produces NaN and breaks the edge entirely.
 			// `base`, not raw `attr`, for the same reason as the node
@@ -4594,10 +4578,9 @@ export class GraphPane {
 			// path result, cluster freshness) was active before hovering
 			// began at all.
 			if (animationFrame === null && dimProgress === 0) {
-				previousNodeReducer = renderer.getSetting('nodeReducer');
-				previousEdgeReducer = renderer.getSetting('edgeReducer');
-				renderer.setSetting('nodeReducer', nodeReducer);
-				renderer.setSetting('edgeReducer', edgeReducer);
+				previousNodeReducer = renderer.getNodeReducer();
+				previousEdgeReducer = renderer.getEdgeReducer();
+				renderer.setReducers(nodeReducer, edgeReducer);
 			}
 			animateDimProgressTo(1);
 		});
@@ -4606,8 +4589,7 @@ export class GraphPane {
 			if (!hoveredNode) return;
 			hoveredNode = null;
 			animateDimProgressTo(0, () => {
-				renderer.setSetting('nodeReducer', previousNodeReducer);
-				renderer.setSetting('edgeReducer', previousEdgeReducer);
+				renderer.setReducers(previousNodeReducer, previousEdgeReducer);
 			});
 		});
 	}
@@ -4958,16 +4940,17 @@ export class GraphPane {
 		updateFadeTracker(this.visibilityFadeTracker, graph.edges(), (edge) => visibleEdges.has(edge), now);
 		this.startVisibilityFadeTicker();
 
-		this.renderer?.setSetting('nodeReducer', (node, attr) => {
+		const nodeReducer: GraphReducer = (node, attr) => {
 			const fade = this.visibilityFadeFactor(node, matches.has(node));
 			if (fade <= 0) return { ...attr, hidden: true };
 			return fade >= 1 ? attr : { ...attr, size: ((attr.size as number | undefined) ?? 1) * fade };
-		});
-		this.renderer?.setSetting('edgeReducer', (edge, attr) => {
+		};
+		const edgeReducer: GraphReducer = (edge, attr) => {
 			const fade = this.visibilityFadeFactor(edge, visibleEdges.has(edge));
 			if (fade <= 0) return { ...attr, hidden: true };
 			return fade >= 1 ? attr : { ...attr, size: ((attr.size as number | undefined) ?? 0.5) * fade };
-		});
+		};
+		this.renderer?.setReducers(nodeReducer, edgeReducer);
 		this.renderLegend();
 		this.updateEmptyState(matches.size);
 	}

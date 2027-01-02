@@ -22,7 +22,7 @@ export interface ThemeColors {
 	 */
 	ghostNodeColor: string;
 	/**
-	 * The ring renderer.ts's "bordered" node program draws around a note
+	 * The ring renderer.ts's createNodeLayers() draws around a note
 	 * excluded from Find-path (GitHub backlog item 6 follow-up: "Kennzeichnen
 	 * die ausgeschlossenen Knoten") - a distinct, always-legible accent
 	 * (Obsidian's own "this needs attention" red), not reused from any

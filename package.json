@@ -58,13 +58,12 @@
 	"dependencies": {
 		"@dagrejs/dagre": "^3.1.1",
 		"@huggingface/transformers": "^4.3.1",
-		"@sigma/node-border": "^3.0.0",
-		"@sigma/node-image": "^3.0.0",
+		"@sigma/node-image": "^4.0.3",
 		"graphology": "^0.26.0",
 		"graphology-communities-louvain": "^2.0.2",
 		"graphology-layout-forceatlas2": "^0.10.1",
 		"graphology-metrics": "^2.4.2",
 		"graphology-shortest-path": "^2.1.0",
-		"sigma": "^3.0.3"
+		"sigma": "^4.1.4"
 	}
 }
