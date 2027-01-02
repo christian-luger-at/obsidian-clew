@@ -63,6 +63,7 @@ Nothing here edits your notes - filters, groups, and appearance settings are Cle
 ## Compatibility
 
 - Requires Obsidian **1.12.0** or later.
+- Requires **WebGL 2** to draw the graph. On desktop, keep Obsidian's hardware acceleration turned on.
 - Works on desktop and has been verified on a real tablet (iPad, Obsidian mobile) - see [DEVELOPMENT.md](DEVELOPMENT.md) for details.
 
 ## Support

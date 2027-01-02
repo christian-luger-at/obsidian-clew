@@ -1,6 +1,7 @@
 import { App, MarkdownPostProcessorContext, MarkdownRenderChild, setIcon, setTooltip, TFile } from 'obsidian';
 import { GraphPane } from './graphPane';
 import { parseEmbedConfig } from './embedConfig';
+import { showGraphRenderingUnsupported, supportsGraphRendering } from './webglSupport';
 import type ClewPlugin from '../main';
 
 /**
@@ -78,6 +79,11 @@ class ClewGraphEmbed extends MarkdownRenderChild {
 		// comment for why a fixed default here would break that).
 		if (config.width) frameEl.style.width = config.width;
 		if (config.height) frameEl.style.height = config.height;
+
+		if (!supportsGraphRendering()) {
+			showGraphRenderingUnsupported(frameEl);
+			return;
+		}
 
 		this.pane = new GraphPane(this.app, frameEl, this.plugin, { embedded: true });
 		const pane = this.pane;
