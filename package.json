@@ -1,6 +1,6 @@
 {
 	"name": "obsidian-clew",
-	"version": "1.5.8",
+	"version": "1.5.9",
 	"description": "Clew is a Knowledge Explorer for your Obsidian vault",
 	"main": "main.js",
 	"type": "module",
