@@ -10,10 +10,11 @@ No. The first time you add a Semantic cluster criterion, Clew downloads a small 
 
 ## Nothing shows in the graph
 
-Two possible reasons, and Clew tells you which:
+Three possible reasons, and Clew tells you which:
 
 - **The vault has no notes at all** - the graph shows a card saying so.
 - **An active filter matches nothing** - the graph shows a different card, with a "Reset filter" button. See [Filter](../guide/filter).
+- **WebGL 2 isn't available** - the graph shows a card saying it can't be drawn on this device. On desktop, check that **Hardware acceleration** is turned on under **Settings → Appearance**, then restart Obsidian. If it already is, a blocked or outdated graphics driver, or (on Linux) a Flatpak or Snap install without access to the graphics card, can be the cause.
 
 ## A note isn't where I left it
 

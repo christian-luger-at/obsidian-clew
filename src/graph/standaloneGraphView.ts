@@ -1,5 +1,6 @@
 import { ItemView, WorkspaceLeaf } from 'obsidian';
 import { GraphPane } from './graphPane';
+import { showGraphRenderingUnsupported, supportsGraphRendering } from './webglSupport';
 import type ClewPlugin from '../main';
 
 /**
@@ -35,6 +36,10 @@ export class StandaloneGraphView extends ItemView {
 	}
 
 	async onOpen(): Promise<void> {
+		if (!supportsGraphRendering()) {
+			showGraphRenderingUnsupported(this.contentEl);
+			return;
+		}
 		this.pane = new GraphPane(this.app, this.contentEl, this.plugin);
 		this.refresh();
 
